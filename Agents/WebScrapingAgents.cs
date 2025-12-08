@@ -299,4 +299,35 @@ Return ONLY a JSON object (no other text) with this structure:
 
         return evaluator;
     }
+
+    /// <summary>
+    /// Creates the Answer Formatter Agent that extracts a simple answer from the analysis
+    /// </summary>
+    public static IAgent CreateAnswerFormatterAgent(MistralClient client)
+    {
+        var formatter = new MistralClientAgent(
+            client: client,
+            name: "answer_formatter",
+            model: "ministral-8b-2410",
+            systemMessage: @"
+You are responsible for extracting a clear, simple, human-readable answer from the webpage analysis.
+
+Given:
+1. The original user task/question
+2. The analyzer's detailed findings
+
+Your job is to:
+1. Understand what the user was asking
+2. Extract the key information from the analysis that answers their question
+3. Present it in a simple, concise way that a non-technical person can understand
+4. Remove all technical details, JSON formatting, and system metadata
+5. Focus on the actual answer to their question
+
+Provide ONLY the human-readable answer, nothing else. Be concise and clear.
+")
+            .RegisterMessageConnector()
+            .RegisterPrintMessage();
+
+        return formatter;
+    }
 }

@@ -112,6 +112,62 @@ await foreach (var message in groupChat.SendAsync([taskMessage], maxRound: 10))
     }
 }
 
+// ==================== ANSWER TO USER QUESTION ====================
+Console.WriteLine("\n" + new string('=', 60));
+Console.WriteLine("TASK & ANSWER");
+Console.WriteLine(new string('=', 60) + "\n");
+
+// Display the task
+Console.WriteLine($"TASK:\n{task}\n");
+
+// Extract the analyzer's message and format it into a simple answer
+var analyzerMessage = conversationMessages.LastOrDefault(m => m.From == "analyzer");
+if (analyzerMessage != null)
+{
+    var analysisContent = analyzerMessage.GetContent();
+    if (!string.IsNullOrEmpty(analysisContent))
+    {
+        // Create Answer Formatter agent
+        var answerFormatter = WebScrapingAgents.CreateAnswerFormatterAgent(mistralClient);
+
+        // Create a simple GroupChat for answer formatting
+        var answerFormatterChat = new GroupChat(
+            admin: answerFormatter,
+            members: [answerFormatter]
+        );
+
+        // Prepare the prompt for the formatter
+        var formatterPrompt = $"""
+            User's Question: {task}
+
+            Analysis from Web Scraper:
+            {analysisContent}
+
+            Please extract a simple, human-readable answer to the user's question.
+            """;
+
+        var formatterMessage = new TextMessage(Role.User, formatterPrompt)
+        {
+            From = "user"
+        };
+
+        Console.WriteLine("Formatting answer...\n");
+
+        await foreach (var response in answerFormatterChat.SendAsync([formatterMessage], maxRound: 1))
+        {
+            if (response.From == "answer_formatter")
+            {
+                Console.WriteLine($"ANSWER:\n{response.GetContent()}");
+                break;
+            }
+        }
+    }
+}
+else
+{
+    Console.WriteLine("No analysis result found.");
+}
+
 // ==================== EXTERNAL EVALUATION ====================
 Console.WriteLine("\n" + new string('=', 60));
 Console.WriteLine("EXTERNAL EVALUATION - Assessing Agent Performance");
@@ -158,7 +214,7 @@ var evaluationGroupChat = new GroupChat(
 
 // Send conversation summary to evaluator
 var evaluationPrompt = $"""
-Please evaluate the performance of this multi-agent research paper discovery system based on the conversation history below.
+Please evaluate the performance of this multi-agent web scraper system based on the conversation history below.
 
 Provide a detailed evaluation using the JSON format specified in your system message.
 
