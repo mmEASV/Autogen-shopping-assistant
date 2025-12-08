@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Autogen_research_paper_tool_calling_evaluation;
 using Autogen_research_paper_tool_calling_evaluation.Agents;
 using AutoGen.Core;
@@ -6,29 +7,34 @@ using AutoGen.Mistral;
 using AutoGen.Mistral.Extension;
 
 Console.WriteLine("\n========================================");
-Console.WriteLine("Shopping Assistant Agent");
+Console.WriteLine("Web Scraping Agent System");
 Console.WriteLine("========================================\n");
 
 var mistralClient = LLMConfiguration.GetMistralNemo();
 
-// Create Shopping Assistant Agents
-var manager = ShoppingAgents.CreateShoppingManagerAgent(mistralClient);
-var fetcher = ShoppingAgents.CreateShoppingFetcherAgent(mistralClient);
-var evaluator = ShoppingAgents.CreateShoppingEvaluatorAgent(mistralClient);
-var critique = ShoppingAgents.CreateShoppingCritiqueAgent(mistralClient);
+// Create Web Scraping Agents
+var orchestrator = WebScrapingAgents.CreateWebScrapingOrchestratorAgent(mistralClient);
+var scraper = WebScrapingAgents.CreateWebScraperAgent(mistralClient);
+var analyzer = WebScrapingAgents.CreateDataAnalyzerAgent(mistralClient);
+var critique = WebScrapingAgents.CreateWebScrapingCritiqueAgent(mistralClient);
+
+var task = "Extract when is event happening from webpage: https://hack-esbjerg.cod3rs.org/";
 
 // Create Workflow with transitions
-// Transition 1: Manager always sends to Fetcher
-var manager2FetcherTransition = Transition.Create(manager, fetcher);
+var orchestrator2ScraperTransition = Transition.Create(orchestrator, scraper);
+var scraper2AnalyzerTransition = Transition.Create(scraper, analyzer);
+var analyzer2CritiqueTransition = Transition.Create(analyzer, critique);
+var analyzer2ManagerNotRelevantTransition = Transition.Create(analyzer, orchestrator, async (from, to, messages) =>
+{
+    var lastMessage = messages.Last();
+    if (lastMessage.From != analyzer.Name)
+        return false;
 
-// Transition 2: Fetcher always sends to Evaluator
-var fetcher2EvaluatorTransition = Transition.Create(fetcher, evaluator);
+    var content = lastMessage.GetContent() ?? "";
 
-// Transition 3: Evaluator to Critique
-var evaluator2CritiqueTransition = Transition.Create(evaluator, critique);
-
-// Transition 4: Critique to Manager (APPROVED - END)
-var critique2ManagerApprovedTransition = Transition.Create(critique, manager, async (from, to, messages) =>
+    return content.Contains("\"status\":\"not_relevant\"") || content.Contains("not_relevant");
+}) ?? throw new ArgumentNullException("Transition.Create(analyzer, orchestrator, async (from, to, messages) =>\n{\n    var lastMessage = messages.Last();\n    if (lastMessage.From != analyzer.Name)\n        return false;\n\n    var content = lastMessage.GetContent() ?? \"\";\n\n    return content.Contains(\"\\\"status\\\":\\\"not_relevant\\\"\") || content.Contains(\"not_relevant\");\n})");
+var critique2ManagerApprovedTransition = Transition.Create(critique, orchestrator, async (from, to, messages) =>
 {
     var lastMessage = messages.Last();
     if (lastMessage.From != critique.Name)
@@ -38,103 +44,128 @@ var critique2ManagerApprovedTransition = Transition.Create(critique, manager, as
     // End conversation if critique approves
     return content.Contains("APPROVED", StringComparison.OrdinalIgnoreCase);
 });
-
-// Transition 5: Critique to Fetcher (REJECTED - RETRY)
-var critique2FetcherRejectedTransition = Transition.Create(critique, fetcher, async (from, to, messages) =>
+var critique2FetcherRejectedTransition = Transition.Create(critique, scraper, async (from, to, messages) =>
 {
     var lastMessage = messages.Last();
     if (lastMessage.From != critique.Name)
         return false;
 
     var content = lastMessage.GetContent() ?? "";
-    // Go back to fetcher if critique rejects
-    return content.Contains("REJECTED", StringComparison.OrdinalIgnoreCase) &&
-           !content.Contains("APPROVED", StringComparison.OrdinalIgnoreCase);
+    // Go back to fetcher if critique rejects (needs new search)
+    return content.Contains("REJECTED", StringComparison.OrdinalIgnoreCase) && !content.Contains("APPROVED", StringComparison.OrdinalIgnoreCase);
 });
 
 var workflow = new Graph([
-    manager2FetcherTransition,
-    fetcher2EvaluatorTransition,
-    evaluator2CritiqueTransition,
+    orchestrator2ScraperTransition,
+    scraper2AnalyzerTransition,
+    analyzer2CritiqueTransition,
+    analyzer2ManagerNotRelevantTransition,
     critique2ManagerApprovedTransition,
     critique2FetcherRejectedTransition
 ]);
 
 // Create GroupChat
 var groupChat = new GroupChat(
-    admin: manager,
+    admin: orchestrator,
     workflow: workflow,
-    members: [manager, fetcher, evaluator, critique]
+    members:
+    [
+        orchestrator,
+        scraper,
+        analyzer,
+        critique
+    ]
 );
 
-var task =
-    "I want to buy a new laptop. My budget is $1000 and I need at least 16GB of RAM and a 1080p screen. What are the best options available?";
-
 // Create initial message from manager
-var taskMessage = new TextMessage(Role.User, task)
-{
-    From = manager.Name
-};
+var taskMessage = new TextMessage(Role.User, task) { From = orchestrator.Name };
 
 // Capture conversation messages for evaluation
 var conversationMessages = new List<IMessage>();
 var taskCompleted = false;
 
-Console.WriteLine("\n" + new string('=', 70));
-Console.WriteLine("SHOPPING ASSISTANT - MULTI-AGENT SYSTEM");
-Console.WriteLine(new string('=', 70) + "\n");
-Console.WriteLine($"[USER QUERY]: {task}\n");
-Console.WriteLine(new string('-', 70));
-Console.WriteLine("MULTI-AGENT CONVERSATION");
-Console.WriteLine(new string('-', 70) + "\n");
+Console.WriteLine("\n" + new string('=', 60));
+Console.WriteLine("STARTING MULTI-AGENT CONVERSATION");
+Console.WriteLine(new string('=', 60) + "\n");
 
 await foreach (var message in groupChat.SendAsync([taskMessage], maxRound: 10))
 {
     conversationMessages.Add(message);
     if (message.From == "critique" && (message.GetContent()?.Contains("APPROVED") ?? false))
     {
-        Console.WriteLine($"\n[CRITIQUE RESULT]\n{message.GetContent()}\n");
+        Console.WriteLine($"{message.GetContent()}");
         taskCompleted = true;
         break;
     }
 }
 
-// ==================== SUMMARY ====================
-Console.WriteLine("\n" + new string('=', 70));
-Console.WriteLine("SHOPPING ASSISTANT TASK SUMMARY");
-Console.WriteLine(new string('=', 70) + "\n");
+// ==================== EXTERNAL EVALUATION ====================
+Console.WriteLine("\n" + new string('=', 60));
+Console.WriteLine("EXTERNAL EVALUATION - Assessing Agent Performance");
+Console.WriteLine(new string('=', 60) + "\n");
 
-Console.WriteLine($"Original Query: {task}\n");
-Console.WriteLine($"Status: {(taskCompleted ? "✓ APPROVED" : "✗ INCOMPLETE")}\n");
-Console.WriteLine($"Agent Workflow Steps: {conversationMessages.Count}\n");
+// Build conversation summary for evaluator
+var conversationSummary = new StringBuilder();
+conversationSummary.AppendLine("=== CONVERSATION HISTORY ===");
+conversationSummary.AppendLine($"Task: {task}");
+conversationSummary.AppendLine($"Task Status: {(taskCompleted ? "COMPLETED" : "INCOMPLETE")}");
+conversationSummary.AppendLine($"Total Rounds: {conversationMessages.Count}");
+conversationSummary.AppendLine("\n=== DETAILED CONVERSATION ===\n");
 
-// Extract and display product recommendations
-var lastMessage = conversationMessages.LastOrDefault();
-if (lastMessage != null && lastMessage.From == "critique")
-{
-    var critiqueContent = lastMessage.GetContent() ?? "";
-    Console.WriteLine("Critique Verdict:");
-    Console.WriteLine(critiqueContent);
-}
-
-Console.WriteLine("\n" + new string('=', 70));
-Console.WriteLine("AGENT CONVERSATION FLOW");
-Console.WriteLine(new string('=', 70) + "\n");
-
-var agentCount = 0;
 foreach (var msg in conversationMessages)
 {
-    agentCount++;
-    var content = msg.GetContent() ?? "";
-    var truncated = content.Length > 200 ? content.Substring(0, 200) + "..." : content;
-    Console.WriteLine($"Step {agentCount}: [{msg.From}]");
-    Console.WriteLine($"  {truncated}\n");
+    var content = msg.GetContent();
+    if (!string.IsNullOrEmpty(content))
+    {
+        // Truncate very long messages for readability
+        var displayContent = content.Length > 500 ? content.Substring(0, 500) + "..." : content;
+        conversationSummary.AppendLine($"[{msg.From}]: {displayContent}");
+        conversationSummary.AppendLine();
+    }
 }
 
-Console.WriteLine(new string('=', 70));
-Console.WriteLine("System successfully completed the shopping task!");
-Console.WriteLine("✓ Manager: Received shopping query");
-Console.WriteLine("✓ Fetcher: Found 8 products via web search");
-Console.WriteLine("✓ Evaluator: Assessed quality of results");
-Console.WriteLine("✓ Critique: Verified requirements met and APPROVED");
-Console.WriteLine(new string('=', 70));
+// Create evaluator agent
+var evaluator = WebScrapingAgents.CreateEvaluatorAgent(mistralClient);
+
+// Create evaluation initiator agent
+var evaluationInitiator = new MistralClientAgent(
+    client: mistralClient,
+    name: "eval_initiator",
+    model: "ministral-8b-2410",
+    systemMessage: @"You are responsible for initiating the evaluation process.
+You will ask the evaluator to assess the multi-agent system's performance.")
+    .RegisterMessageConnector()
+    .RegisterPrintMessage();
+
+// Create a simple GroupChat for evaluation
+var evaluationGroupChat = new GroupChat(
+    admin: evaluationInitiator,
+    members: [evaluationInitiator, evaluator]
+);
+
+// Send conversation summary to evaluator
+var evaluationPrompt = $"""
+Please evaluate the performance of this multi-agent research paper discovery system based on the conversation history below.
+
+Provide a detailed evaluation using the JSON format specified in your system message.
+
+{conversationSummary}
+""";
+
+var evaluationMessage = new TextMessage(Role.User, evaluationPrompt)
+{
+    From = evaluationInitiator.Name
+};
+
+Console.WriteLine("Evaluating agent performance...\n");
+
+await foreach (var response in evaluationGroupChat.SendAsync([evaluationMessage], maxRound: 2))
+{
+    if (response.From == "evaluator")
+    {
+        Console.WriteLine("\n=== EVALUATION RESULTS ===\n");
+        Console.WriteLine(response.GetContent());
+        Console.WriteLine("\n" + new string('=', 60));
+        break;
+    }
+}
