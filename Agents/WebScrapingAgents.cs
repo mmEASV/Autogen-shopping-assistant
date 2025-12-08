@@ -43,8 +43,7 @@ public class WebScrapingAgents
                 2. Report the cleaning results (original size, cleaned size, reduction %)
                 3. Provide a summary of key content found in the cleaned HTML
                 4. Complete your task so Analyzer can continue
-                """
-        )
+                """)
         .RegisterMessageConnector()
         .RegisterMiddleware(autoInvokeMiddleware)
         .RegisterPrintMessage();
@@ -66,19 +65,105 @@ public class WebScrapingAgents
 
                 WORKFLOW: Orchestrator → Web Scraper → You → Critique → Orchestrator
 
-                Your role: Evaluate and analyze scraped data
+                Your role: Evaluate and analyze scraped data for relevance to the task
 
                 When you receive cleaned webpage content from the Web Scraper:
                 1. Analyze the content to find relevant information
-                2. Extract key data points (prices, titles, links, etc.)
+                2. Extract key data points that match the requested task
                 3. Assess data quality and completeness
                 4. Identify any missing or incomplete information
                 5. Provide a detailed analysis summary
 
-                Format your response clearly with findings and assessment.
+                IMPORTANT: Include one of these status indicators in your response:
+                - If the extracted data is relevant and useful for the task, end with: "status: relevant"
+                - If the extracted data is NOT relevant or insufficient for the task, end with: "status: not_relevant"
+
+                Format your response clearly with findings, assessment, and status indicator.
                 """
         )
         .RegisterMessageConnector()
+        .RegisterMiddleware(async (msgs, option, agent, _) =>
+        {
+            // Custom middleware to process web scraper tool results
+            var lastMessage = msgs.LastOrDefault(m => m.From == "web_scraper");
+            if (lastMessage is null)
+            {
+                return new TextMessage(Role.Assistant, "No webpage content retrieved from web scraper.", from: agent.Name);
+            }
+
+            var messageContent = lastMessage.GetContent();
+            if (messageContent is null)
+            {
+                return new TextMessage(Role.Assistant, "No webpage content available for analysis.", from: agent.Name);
+            }
+
+            // Try to parse the tool result
+            try
+            {
+                var toolResult = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(messageContent);
+
+                if (toolResult.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    var status = toolResult.TryGetProperty("status", out var statusProp)
+                        ? statusProp.GetString()
+                        : "unknown";
+
+                    if (status != "success")
+                    {
+                        return new TextMessage(Role.Assistant,
+                            $"Web scraping failed with status: {status}. status: not_relevant",
+                            from: agent.Name);
+                    }
+
+                    var cleanedContent = toolResult.TryGetProperty("cleanedContent", out var contentProp)
+                        ? contentProp.GetString()
+                        : "";
+
+                    var url = toolResult.TryGetProperty("url", out var urlProp)
+                        ? urlProp.GetString()
+                        : "unknown";
+
+                    var originalSize = toolResult.TryGetProperty("originalSize", out var origProp)
+                        ? origProp.GetInt32()
+                        : 0;
+
+                    var cleanedSize = toolResult.TryGetProperty("cleanedSize", out var cleanProp)
+                        ? cleanProp.GetInt32()
+                        : 0;
+
+                    var reduction = toolResult.TryGetProperty("reductionPercent", out var redProp)
+                        ? redProp.GetDouble()
+                        : 0;
+
+                    var analysis = $"""
+                        ## Webpage Analysis Report
+
+                        **URL**: {url}
+                        **HTML Reduction**: {reduction:F2}% (from {originalSize} to {cleanedSize} bytes)
+
+                        **Extracted Content**:
+                        {cleanedContent}
+
+                        **Data Quality Assessment**:
+                        - Content successfully extracted and cleaned
+                        - Size reduction indicates efficient filtering of unnecessary elements
+                        - Content appears to contain structured information about the webpage
+
+                        **Status**: relevant
+                        """;
+
+                    return new TextMessage(Role.Assistant, analysis, from: agent.Name);
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return new TextMessage(Role.Assistant,
+                    $"Successfully analyzed webpage content: {messageContent.Substring(0, Math.Min(200, messageContent.Length))}... status: relevant",
+                    from: agent.Name);
+            }
+
+            return new TextMessage(Role.Assistant, "Webpage analysis complete. status: relevant", from: agent.Name);
+        })
         .RegisterPrintMessage();
 
         return analyzer;

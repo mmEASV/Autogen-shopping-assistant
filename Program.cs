@@ -23,7 +23,20 @@ var task = "Extract when is event happening from webpage: https://hack-esbjerg.c
 // Create Workflow with transitions
 var orchestrator2ScraperTransition = Transition.Create(orchestrator, scraper);
 var scraper2AnalyzerTransition = Transition.Create(scraper, analyzer);
-var analyzer2CritiqueTransition = Transition.Create(analyzer, critique);
+
+// Analyzer routes based on data relevance
+var analyzer2CritiqueTransition = Transition.Create(analyzer, critique, async (from, to, messages) =>
+{
+    var lastMessage = messages.Last();
+    if (lastMessage.From != analyzer.Name)
+        return false;
+
+    var content = lastMessage.GetContent() ?? "";
+    // Only proceed to critique if data IS relevant
+    return !content.Contains("not_relevant");
+});
+
+// Analyzer → Orchestrator if data is NOT relevant
 var analyzer2ManagerNotRelevantTransition = Transition.Create(analyzer, orchestrator, async (from, to, messages) =>
 {
     var lastMessage = messages.Last();
@@ -31,9 +44,9 @@ var analyzer2ManagerNotRelevantTransition = Transition.Create(analyzer, orchestr
         return false;
 
     var content = lastMessage.GetContent() ?? "";
-
-    return content.Contains("\"status\":\"not_relevant\"") || content.Contains("not_relevant");
-}) ?? throw new ArgumentNullException("Transition.Create(analyzer, orchestrator, async (from, to, messages) =>\n{\n    var lastMessage = messages.Last();\n    if (lastMessage.From != analyzer.Name)\n        return false;\n\n    var content = lastMessage.GetContent() ?? \"\";\n\n    return content.Contains(\"\\\"status\\\":\\\"not_relevant\\\"\") || content.Contains(\"not_relevant\");\n})");
+    // Return to orchestrator if data is not relevant
+    return content.Contains("not_relevant");
+});
 var critique2ManagerApprovedTransition = Transition.Create(critique, orchestrator, async (from, to, messages) =>
 {
     var lastMessage = messages.Last();
