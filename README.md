@@ -148,13 +148,10 @@ When you run the program, you'll see:
   - Implementation details
   - Example use cases and outputs
 
-- **USE_CASES.md**: Multiple real-world use cases demonstrating:
+- **USE_CASES.md**: Real-world web scraping examples including:
   - Event information extraction
-  - Product specifications
-  - Research articles
-  - News articles
-  - Job listings
-  - Performance observations
+  - Product price and availability scraping
+  - News headlines and articles
 
 - **CLAUDE.md**: Development guidelines for Claude Code AI assistant
 
